@@ -2,7 +2,17 @@ import { pruefeUidFormat, type ViesUid } from "./normalisieren.ts";
 import { feld, kind, leseBody, leseXml, SOAP_NS, VIES_NS, xmlText } from "./soap.ts";
 
 const ENDPUNKT = "https://ec.europa.eu/taxation_customs/vies/services/checkVatService";
-const TEMPORAERE_FEHLER = ["SERVICE_UNAVAILABLE", "MS_UNAVAILABLE", "TIMEOUT", "GLOBAL_MAX_CONCURRENT_REQ", "MS_MAX_CONCURRENT_REQ"] as const;
+const TEMPORAERE_FEHLER = [
+  "SERVICE_UNAVAILABLE",
+  "MS_UNAVAILABLE",
+  "TIMEOUT",
+  "GLOBAL_MAX_CONCURRENT_REQ",
+  "GLOBAL_MAX_CONCURRENT_REQ_TIME",
+  "MS_MAX_CONCURRENT_REQ",
+  "MS_MAX_CONCURRENT_REQ_TIME",
+] as const;
+// Diese und die Codes auf _TIME nennt nur die WSDL des Testdienstes: https://ec.europa.eu/taxation_customs/vies/checkVatTestService.wsdl
+const DAUERHAFTE_FEHLER = ["VAT_BLOCKED", "IP_BLOCKED", "INVALID_REQUESTER_INFO"] as const;
 
 export type ViesMatch = "VALID" | "INVALID" | "NOT_PROCESSED";
 
@@ -28,6 +38,7 @@ type NichtPruefbar = {
   status: "nicht_pruefbar";
   grund:
     | (typeof TEMPORAERE_FEHLER)[number]
+    | (typeof DAUERHAFTE_FEHLER)[number]
     | "abgleich_eingabe"
     | "konfiguration"
     | "abgebrochen"
@@ -79,6 +90,8 @@ function nichtPruefbar(grund: NichtPruefbar["grund"], erneutVersuchen = false): 
 function fault(code: string | undefined, uid: ViesUid, operation: Operation): ViesErgebnis {
   const temporaer = TEMPORAERE_FEHLER.find((wert) => wert === code);
   if (temporaer) return nichtPruefbar(temporaer, true);
+  const dauerhaft = DAUERHAFTE_FEHLER.find((wert) => wert === code);
+  if (dauerhaft) return nichtPruefbar(dauerhaft);
   if (code === "INVALID_INPUT") {
     return operation === "checkVat" ? { status: "ungueltig", grund: "INVALID_INPUT", uid } : nichtPruefbar("INVALID_INPUT");
   }
@@ -124,8 +137,8 @@ function ergaenzeAbgleich(antwort: NonNullable<ReturnType<typeof kind>>, ergebni
   for (const name of feldnamen) {
     const xmlName = haendlerFelder[name];
     const wert = geschaeftsdaten(feld(antwort, xmlName));
-    if (name === "rechtsform" && wert && !rechtsformMuster.test(wert)) throw new Error("Ungültige Rechtsform");
-    if (wert) ergebnis[name] = wert;
+    // Der Testdienst liefert „000“ statt etwa „AT-1“: Ein unlesbares Zusatzfeld verwirft nicht das Registerergebnis
+    if (wert && (name !== "rechtsform" || rechtsformMuster.test(wert))) ergebnis[name] = wert;
     const match = feld(antwort, `${xmlName}Match`);
     if (match !== undefined) abgleich[name] = matchStatus(match);
   }
@@ -167,7 +180,9 @@ async function auswerten(antwort: Response, operation: Operation, uid: ViesUid, 
     httpStatus: antwort.status,
   };
   try {
-    const body = leseBody(await leseXml(antwort, signal));
+    const xml = await leseXml(antwort, signal);
+    if (xml === null) return antwort.ok ? nichtPruefbar("netzwerk", true) : httpFehler;
+    const body = leseBody(xml);
     const fehler = kind(body, "Fault", SOAP_NS);
     if (fehler) return fault(feld(fehler, "faultstring", ""), uid, operation);
     return antwort.ok ? registerantwort(body, operation, uid) : httpFehler;
