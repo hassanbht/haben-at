@@ -31,7 +31,9 @@ Stelle erhalten. Erst der VIES-Aufruf prüft die Registrierung.
   Dienst abgewiesene Eingabe. Beide Fälle liefern kein Registerergebnis.
 - `nicht_pruefbar` enthält den Grund und `erneutVersuchen`. Bei
   vorübergehenden Dienstausfällen oder Parallelitätsgrenzen kann der
-  Aufrufer später erneut abfragen. Der Client wiederholt keine Anfrage,
+  Aufrufer später erneut abfragen. `IP_BLOCKED`, `VAT_BLOCKED` und
+  `INVALID_REQUESTER_INFO` stehen als Grund im Ergebnis, eine
+  Wiederholung hilft dort nicht. Der Client wiederholt keine Anfrage,
   beendet sie standardmäßig nach zehn Sekunden und akzeptiert ein
   `AbortSignal`. Beim erweiterten Aufruf kann `INVALID_INPUT` auch die
   Abgleichdaten oder die eigene UID betreffen und bleibt daher
@@ -41,7 +43,8 @@ Der erweiterte Aufruf akzeptiert Name, Rechtsformcode, Straße, PLZ, Ort und
 optional `eigeneUid`. Die eigene UID dient zur Zuordnung der Abfrage. Eine
 von VIES gelieferte Abfragekennung wird als `kennung` zurückgegeben.
 Abgleichwerte sind `VALID`, `INVALID` oder `NOT_PROCESSED`. Fehlende
-Abgleichwerte bleiben ausgelassen.
+Abgleichwerte bleiben ausgelassen; für eine österreichische UID lieferte VIES
+am 26.12.2026 keine. Eine Rechtsform außerhalb des WSDL-Musters entfällt.
 
 VIES unterstützt einzelne Abfragen im Rahmen innergemeinschaftlicher
 Geschäfte. Daten und Verfügbarkeit hängen von den nationalen Registern ab.

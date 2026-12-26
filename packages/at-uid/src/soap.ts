@@ -84,7 +84,8 @@ export function leseBody(xml: string): Element {
   return body;
 }
 
-export async function leseXml(antwort: Response, signal: AbortSignal): Promise<string> {
+/** `null`, wenn die Verbindung beim Lesen abbricht; eine vollständige, aber unbrauchbare Antwort wirft */
+export async function leseXml(antwort: Response, signal: AbortSignal): Promise<string | null> {
   const reader = antwort.body?.getReader();
   if (!reader) throw new Error("Leere Antwort");
   const puffer = new Uint8Array(MAX_ANTWORT_BYTES);
@@ -97,8 +98,10 @@ export async function leseXml(antwort: Response, signal: AbortSignal): Promise<s
   try {
     signal.throwIfAborted();
     for (;;) {
-      const { done, value } = await reader.read();
+      const gelesen = await reader.read().catch(() => null);
       signal.throwIfAborted();
+      if (!gelesen) return null;
+      const { done, value } = gelesen;
       if (done) return new TextDecoder("utf-8", { fatal: true }).decode(puffer.subarray(0, laenge));
       if (laenge + value.length > puffer.length) throw new Error("VIES-Antwort zu groß");
       puffer.set(value, laenge);

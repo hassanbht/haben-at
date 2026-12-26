@@ -86,6 +86,20 @@ describe("VIES", () => {
     const fetch = transport(antwort("<valid>true</valid>", "checkVatApprox"));
     expect(await pruefeUidViesMitAbgleich(UID, {}, { fetch })).toMatchObject({ status: "nicht_pruefbar", grund: "antwort" });
   });
+
+  it("lässt eine Rechtsform außerhalb des WSDL-Musters weg, ohne das Registerergebnis zu verwerfen", async () => {
+    // Antwort des EU-Testdienstes auf checkVatApprox mit der Nummer 100
+    const fetch = transport(
+      antwort(
+        "<valid>true</valid><traderName>John Doe</traderName><traderCompanyType>000</traderCompanyType><traderCompanyTypeMatch>1</traderCompanyTypeMatch><requestIdentifier>WAPI0000001</requestIdentifier>",
+        "checkVatApprox",
+      ),
+    );
+    const ergebnis = await pruefeUidViesMitAbgleich(UID, {}, { fetch });
+    expect(ergebnis).toMatchObject({ status: "gueltig", name: "John Doe", abgleich: { rechtsform: "VALID" }, kennung: "WAPI0000001" });
+    expect(ergebnis).not.toHaveProperty("rechtsform");
+  });
+
   it("akzeptiert eine leere Abfragekennung ohne eigene UID", async () => {
     const fetch = transport(antwort("<valid>true</valid><requestIdentifier/>", "checkVatApprox"));
     const ergebnis = await pruefeUidViesMitAbgleich(UID, {}, { fetch });
@@ -110,14 +124,24 @@ describe("VIES", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["SERVICE_UNAVAILABLE", "MS_UNAVAILABLE", "TIMEOUT", "GLOBAL_MAX_CONCURRENT_REQ", "MS_MAX_CONCURRENT_REQ"])(
-    "klassifiziert %s als vorübergehenden SOAP-Fehler ohne Wiederholung",
-    async (code) => {
-      const fetch = transport(umschlag(`<s:Fault><faultcode>s:Server</faultcode><faultstring>${code}</faultstring></s:Fault>`), 500);
-      expect(await pruefeUidVies(UID, { fetch })).toEqual({ status: "nicht_pruefbar", grund: code, erneutVersuchen: true });
-      expect(fetch).toHaveBeenCalledOnce();
-    },
-  );
+  it.each([
+    "SERVICE_UNAVAILABLE",
+    "MS_UNAVAILABLE",
+    "TIMEOUT",
+    "GLOBAL_MAX_CONCURRENT_REQ",
+    "GLOBAL_MAX_CONCURRENT_REQ_TIME",
+    "MS_MAX_CONCURRENT_REQ",
+    "MS_MAX_CONCURRENT_REQ_TIME",
+  ])("klassifiziert %s als vorübergehenden SOAP-Fehler ohne Wiederholung", async (code) => {
+    const fetch = transport(umschlag(`<s:Fault><faultcode>s:Server</faultcode><faultstring>${code}</faultstring></s:Fault>`), 500);
+    expect(await pruefeUidVies(UID, { fetch })).toEqual({ status: "nicht_pruefbar", grund: code, erneutVersuchen: true });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(["VAT_BLOCKED", "IP_BLOCKED", "INVALID_REQUESTER_INFO"])("nennt %s als Grund und rät nicht zur Wiederholung", async (code) => {
+    const fetch = transport(umschlag(`<s:Fault><faultcode>s:Server</faultcode><faultstring>${code}</faultstring></s:Fault>`));
+    expect(await pruefeUidVies(UID, { fetch })).toEqual({ status: "nicht_pruefbar", grund: code, erneutVersuchen: false });
+  });
 
   it.each(["INVALID_INPUT", "UNBEKANNT"])("leitet aus Fault %s keine Registergültigkeit ab", async (code) => {
     const fetch = transport(umschlag(`<s:Fault><faultcode>s:Server</faultcode><faultstring>${code}</faultstring></s:Fault>`), 500);
@@ -157,6 +181,15 @@ describe("VIES", () => {
     });
     expect(await pruefeUidVies(UID, { fetch })).toEqual({ status: "nicht_pruefbar", grund: "netzwerk", erneutVersuchen: true });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("wertet einen Verbindungsabbruch mitten in der Antwort als Netzwerkfehler", async () => {
+    const abriss = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode("<s:Envelope")),
+      pull: (controller) => controller.error(new Error("vertrauliche Testdaten")),
+    });
+    const fetch = vi.fn(async () => new Response(abriss));
+    expect(await pruefeUidVies(UID, { fetch })).toEqual({ status: "nicht_pruefbar", grund: "netzwerk", erneutVersuchen: true });
   });
 
   it("beendet einen hängenden Request nach Ablauf", async () => {
